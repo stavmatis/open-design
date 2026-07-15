@@ -1380,3 +1380,24 @@ a.avatar-item:visited {
 .split-resize-handle:focus-visible {
   outline: none;
 }
+
+/* The visual review route must remain usable from Telegram on a phone. At
+   narrow widths, prioritize the active file workspace instead of allowing the
+   fixed-width project/chat column to collapse the preview to zero pixels. */
+@media (max-width: 720px) {
+  .app .split:not(.split-focus),
+  .app .split {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .app .split > .split-chat-slot,
+  .app .split > .split-resize-handle {
+    display: none !important;
+  }
+
+  .app .split > .workspace {
+    grid-column: 1;
+    width: 100%;
+    min-width: 0;
+  }
+}

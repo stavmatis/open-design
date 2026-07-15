@@ -581,6 +581,46 @@ export function PreviewDrawOverlay({
     ctx.restore();
   }
 
+  function paintMarks(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    scaleX: number,
+    scaleY: number,
+  ) {
+    drawCaptureTarget(ctx, scaleX, scaleY, captureTarget);
+    if (selectionBoxRef.current) drawNormalizedBox(ctx, selectionBoxRef.current, width, height);
+    ctx.strokeStyle = STROKE_COLOR;
+    ctx.lineWidth = STROKE_WIDTH * Math.max(scaleX, scaleY);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const s of strokesRef.current) {
+      const first = s.points[0];
+      if (!first) continue;
+      ctx.beginPath();
+      ctx.moveTo(first.x * width, first.y * height);
+      for (let i = 1; i < s.points.length; i++) {
+        const p = s.points[i]!;
+        ctx.lineTo(p.x * width, p.y * height);
+      }
+      ctx.stroke();
+    }
+  }
+
+  async function marksOnlyFallback(): Promise<Blob | null> {
+    const rect = snapshotFrameRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(rect.width));
+    out.height = Math.max(1, Math.round(rect.height));
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+    paintMarks(ctx, out.width, out.height, out.width / rect.width, out.height / rect.height);
+    return new Promise((resolve) => out.toBlob((b) => resolve(b), 'image/png'));
+  }
+
   async function compositeWithBackground(snap: PreviewSnapshot): Promise<Blob | null> {
     const frameRect = snapshotFrameRect();
     if (!frameRect) return null;
@@ -605,23 +645,7 @@ export function PreviewDrawOverlay({
     ctx.drawImage(bg, 0, 0, snap.w, snap.h);
     const sx = snap.w / Math.max(1, rect.width);
     const sy = snap.h / Math.max(1, rect.height);
-    drawCaptureTarget(ctx, sx, sy, captureTarget);
-    if (selectionBoxRef.current) drawNormalizedBox(ctx, selectionBoxRef.current, snap.w, snap.h);
-    ctx.strokeStyle = STROKE_COLOR;
-    ctx.lineWidth = STROKE_WIDTH * Math.max(sx, sy);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const s of strokesRef.current) {
-      const first = s.points[0];
-      if (!first) continue;
-      ctx.beginPath();
-      ctx.moveTo(first.x * snap.w, first.y * snap.h);
-      for (let i = 1; i < s.points.length; i++) {
-        const p = s.points[i]!;
-        ctx.lineTo(p.x * snap.w, p.y * snap.h);
-      }
-      ctx.stroke();
-    }
+    paintMarks(ctx, out.width, out.height, sx, sy);
     return new Promise((resolve) => out.toBlob((b) => resolve(b), 'image/png'));
   }
 
@@ -642,6 +666,11 @@ export function PreviewDrawOverlay({
         let blob: Blob | null = null;
         const snap = await requestSnapshot();
         if (snap) blob = await compositeWithBackground(snap);
+        // Real-world pages can defeat the srcDoc foreignObject snapshot bridge
+        // (cross-origin images, video, and unsupported CSS are common). Preserve
+        // the user's actual mark and coordinates instead of silently dropping
+        // the drawing just because the page background could not be rasterized.
+        if (!blob && (hasInk || hasBox || hasTarget)) blob = await marksOnlyFallback();
         if (blob) {
           const ts = new Date().toISOString().replace(/[:.]/g, '-');
           file = new File([blob], `drawing-${ts}.png`, { type: 'image/png' });
